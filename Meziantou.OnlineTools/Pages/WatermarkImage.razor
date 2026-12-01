@@ -1,0 +1,169 @@
+@page "/watermark-image"
+@using System.IO
+@using Microsoft.AspNetCore.Components.WebAssembly.Services
+@inject IJSRuntime JSRuntime
+@inject LazyAssemblyLoader LazyAssemblyLoader
+@implements IAsyncDisposable
+
+<h1>Add a watermark to an image</h1>
+
+<p>Add a text watermark to an image. Animated GIF, PNG, and WebP images are supported. AVIF and HEIC images are not supported. The image stays in your browser.</p>
+
+<div class="form-group">
+    <label>
+        Image:
+        <InputFile OnChange="OnInputFileChange" accept="image/*,.jxl,.jp2,.tif,.tiff,.qoi,.tga,.psd" />
+    </label>
+</div>
+
+<WatermarkEditor @ref="editor" Settings="settings" Unit="px" />
+
+<div class="form-group">
+    <label for="watermark-format">Output format</label>
+    <select id="watermark-format" class="form-control" @bind="format">
+        <option value="">Same as the input (PNG if it is not JPEG, WebP, or GIF)</option>
+        <option value="Png">PNG</option>
+        <option value="Jpeg">JPEG</option>
+        <option value="WebP">WebP</option>
+        <option value="Gif">GIF</option>
+    </select>
+</div>
+
+<button type="button" class="btn btn-primary" @onclick="ApplyAsync" disabled="@(input is null || isProcessing)">
+    @(isProcessing ? "Processing..." : "Add watermark")
+</button>
+
+@if (errorMessage != null)
+{
+    <div class="alert alert-danger" role="alert">@errorMessage</div>
+}
+
+@if (result != null)
+{
+    <div class="watermark-result">
+        <button type="button" class="btn btn-primary" @onclick="DownloadAsync">Download @resultFileName</button>
+        <img src="@previewUrl" alt="Preview of the watermarked image" />
+    </div>
+}
+
+@code {
+    private const long MaxFileSize = 200 * 1024 * 1024;
+
+    private readonly WatermarkSettings settings = new();
+    private WatermarkEditor editor = default!;
+    private IJSObjectReference? module;
+    private byte[]? input;
+    private string inputFileName = "";
+    private byte[]? result;
+    private string resultFileName = "";
+    private string? previewUrl;
+    private string? errorMessage;
+    private bool isProcessing;
+    private string format = "";
+
+    private async Task OnInputFileChange(InputFileChangeEventArgs e)
+    {
+        input = null;
+        errorMessage = null;
+        await ClearResultAsync();
+        if (e.FileCount == 0)
+            return;
+
+        isProcessing = true;
+        try
+        {
+            using var stream = e.File.OpenReadStream(MaxFileSize);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            input = ms.ToArray();
+            inputFileName = e.File.Name;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            isProcessing = false;
+        }
+    }
+
+    private async Task ApplyAsync()
+    {
+        if (input is null)
+            return;
+
+        await ClearResultAsync();
+        errorMessage = settings.Validate();
+        if (errorMessage != null)
+            return;
+
+        isProcessing = true;
+        try
+        {
+            // The processing blocks the UI thread, so let the browser render the new state first
+            StateHasChanged();
+            await Task.Delay(50);
+
+            // The assemblies are not used by the other tools
+            await LazyAssemblyLoader.LoadAssembliesAsync(["Meziantou.Framework.Imaging.wasm"]);
+            var font = await editor.GetFontAsync();
+            var (data, contentType, extension) = ImageWatermarker.AddWatermark(input, font, settings, format);
+            resultFileName = Path.GetFileNameWithoutExtension(inputFileName) + "-watermark" + extension;
+            previewUrl = await CreateObjectUrlAsync(data, contentType);
+            result = data;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            isProcessing = false;
+        }
+    }
+
+    private async Task DownloadAsync()
+    {
+        if (result != null)
+        {
+            using var stream = new MemoryStream(result);
+            using var streamReference = new DotNetStreamReference(stream);
+            await JSRuntime.InvokeVoidAsync("downloadFileFromStream", resultFileName, streamReference);
+        }
+    }
+
+    private async Task<string> CreateObjectUrlAsync(byte[] data, string contentType)
+    {
+        module ??= await JSRuntime.InvokeAsync<IJSObjectReference>("import", "./js/object-url.js");
+        using var stream = new MemoryStream(data);
+        using var streamReference = new DotNetStreamReference(stream);
+        return await module.InvokeAsync<string>("create", streamReference, contentType);
+    }
+
+    private async Task ClearResultAsync()
+    {
+        result = null;
+        if (module != null && previewUrl != null)
+        {
+            var url = previewUrl;
+            previewUrl = null;
+            await module.InvokeVoidAsync("revoke", url);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (module != null)
+        {
+            try
+            {
+                await ClearResultAsync();
+                await module.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+        }
+    }
+}

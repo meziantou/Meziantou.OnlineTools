@@ -1,0 +1,109 @@
+@using System.IO
+@using System.Globalization
+@inject HttpClient HttpClient
+
+<div class="form-group">
+    <label for="watermark-text">Text</label>
+    <input id="watermark-text" type="text" class="form-control" @bind="Settings.Text" />
+</div>
+
+<div class="form-group">
+    <label for="watermark-layout">Position</label>
+    <select id="watermark-layout" class="form-control" @bind="Settings.Layout">
+        <option value="@WatermarkLayout.Center">Center</option>
+        <option value="@WatermarkLayout.Tiled">Repeated</option>
+        <option value="@WatermarkLayout.TopLeft">Top left</option>
+        <option value="@WatermarkLayout.Top">Top</option>
+        <option value="@WatermarkLayout.TopRight">Top right</option>
+        <option value="@WatermarkLayout.Left">Left</option>
+        <option value="@WatermarkLayout.Right">Right</option>
+        <option value="@WatermarkLayout.BottomLeft">Bottom left</option>
+        <option value="@WatermarkLayout.Bottom">Bottom</option>
+        <option value="@WatermarkLayout.BottomRight">Bottom right</option>
+    </select>
+</div>
+
+<div class="watermark-fields">
+    <div>
+        <label for="watermark-color">Color</label>
+        <input id="watermark-color" type="color" class="form-control" @bind="Settings.Color" />
+    </div>
+    <div>
+        <label for="watermark-opacity">Opacity (@Settings.OpacityPercentage%)</label>
+        <input id="watermark-opacity" type="range" min="0" max="100" @bind="Settings.OpacityPercentage" @bind:event="oninput" />
+    </div>
+    <div>
+        <label for="watermark-size">Font size (@Unit)</label>
+        <input id="watermark-size" type="number" class="form-control" min="1" step="any" placeholder="Auto" @bind="Settings.FontSize" />
+    </div>
+    <div>
+        <label for="watermark-rotation">Rotation (degrees)</label>
+        <input id="watermark-rotation" type="number" class="form-control" step="any" placeholder="Auto" @bind="Settings.Rotation" />
+    </div>
+    @if (Settings.IsTiled)
+    {
+        <div>
+            <label for="watermark-spacing">Spacing (@Unit)</label>
+            <input id="watermark-spacing" type="number" class="form-control" min="0" step="any" placeholder="Auto" @bind="Settings.TileSpacing" />
+        </div>
+    }
+    else if (Settings.Layout is not WatermarkLayout.Center)
+    {
+        <div>
+            <label for="watermark-margin">Margin (@Unit)</label>
+            <input id="watermark-margin" type="number" class="form-control" min="0" step="any" placeholder="Auto" @bind="Settings.Margin" />
+        </div>
+    }
+</div>
+
+<div class="form-group">
+    <label>
+        Font file (optional, needed for non-Latin characters):
+        <InputFile OnChange="OnFontChange" accept=".ttf,.otf,.ttc,.woff" />
+    </label>
+</div>
+
+@if (fontError != null)
+{
+    <div class="alert alert-danger" role="alert">@fontError</div>
+}
+
+@code {
+    private const long MaxFontSize = 50 * 1024 * 1024;
+
+    private static byte[]? defaultFont;
+    private byte[]? customFont;
+    private string? fontError;
+
+    [Parameter, EditorRequired]
+    public required WatermarkSettings Settings { get; set; }
+
+    /// <summary>The unit of the lengths.</summary>
+    [Parameter, EditorRequired]
+    public required string Unit { get; set; }
+
+    public async Task<byte[]> GetFontAsync()
+    {
+        return customFont ?? (defaultFont ??= await HttpClient.GetByteArrayAsync("fonts/LiberationSans-Bold.ttf"));
+    }
+
+    private async Task OnFontChange(InputFileChangeEventArgs e)
+    {
+        fontError = null;
+        customFont = null;
+        if (e.FileCount == 0)
+            return;
+
+        try
+        {
+            using var stream = e.File.OpenReadStream(MaxFontSize);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            customFont = ms.ToArray();
+        }
+        catch (Exception ex)
+        {
+            fontError = "Cannot read the font: " + ex.Message;
+        }
+    }
+}

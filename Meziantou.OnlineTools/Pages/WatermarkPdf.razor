@@ -1,0 +1,192 @@
+@page "/watermark-pdf"
+@using System.IO
+@using Microsoft.AspNetCore.Components.WebAssembly.Services
+@inject IJSRuntime JSRuntime
+@inject LazyAssemblyLoader LazyAssemblyLoader
+@implements IAsyncDisposable
+
+<h1>Add a watermark to a PDF</h1>
+
+<p>Add a text watermark to the pages of a PDF. The document stays in your browser. Encrypted files are not supported, and the existing digital signatures become invalid.</p>
+
+<div class="form-group">
+    <label>
+        PDF file:
+        <InputFile OnChange="OnInputFileChange" accept="application/pdf,.pdf" />
+    </label>
+</div>
+
+<WatermarkEditor @ref="editor" Settings="settings" Unit="pt" />
+
+<div class="form-group">
+    <label for="watermark-placement">Placement</label>
+    <select id="watermark-placement" class="form-control" @bind="underContent">
+        <option value="False">Over the content</option>
+        <option value="True">Under the content</option>
+    </select>
+</div>
+
+<div class="watermark-fields">
+    <div>
+        <label for="watermark-first-page">First page</label>
+        <input id="watermark-first-page" type="number" class="form-control" min="1" placeholder="First" @bind="firstPage" />
+    </div>
+    <div>
+        <label for="watermark-last-page">Last page</label>
+        <input id="watermark-last-page" type="number" class="form-control" min="1" placeholder="Last" @bind="lastPage" />
+    </div>
+</div>
+
+<button type="button" class="btn btn-primary" @onclick="ApplyAsync" disabled="@(input is null || isProcessing)">
+    @(isProcessing ? "Processing..." : "Add watermark")
+</button>
+
+@if (errorMessage != null)
+{
+    <div class="alert alert-danger" role="alert">@errorMessage</div>
+}
+
+@if (result != null)
+{
+    <div class="watermark-result">
+        <button type="button" class="btn btn-primary" @onclick="DownloadAsync">Download @resultFileName</button>
+        <iframe src="@previewUrl" title="Preview of the watermarked PDF"></iframe>
+    </div>
+}
+
+@code {
+    private const long MaxFileSize = 200 * 1024 * 1024;
+
+    private readonly WatermarkSettings settings = new();
+    private WatermarkEditor editor = default!;
+    private IJSObjectReference? module;
+    private byte[]? input;
+    private string inputFileName = "";
+    private byte[]? result;
+    private string resultFileName = "";
+    private string? previewUrl;
+    private string? errorMessage;
+    private bool isProcessing;
+    private bool underContent;
+    private int? firstPage;
+    private int? lastPage;
+
+    private async Task OnInputFileChange(InputFileChangeEventArgs e)
+    {
+        input = null;
+        errorMessage = null;
+        await ClearResultAsync();
+        if (e.FileCount == 0)
+            return;
+
+        isProcessing = true;
+        try
+        {
+            using var stream = e.File.OpenReadStream(MaxFileSize);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+            input = ms.ToArray();
+            inputFileName = e.File.Name;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            isProcessing = false;
+        }
+    }
+
+    private async Task ApplyAsync()
+    {
+        if (input is null)
+            return;
+
+        await ClearResultAsync();
+        errorMessage = settings.Validate() ?? ValidatePages();
+        if (errorMessage != null)
+            return;
+
+        isProcessing = true;
+        try
+        {
+            // The processing blocks the UI thread, so let the browser render the new state first
+            StateHasChanged();
+            await Task.Delay(50);
+
+            // The assemblies are not used by the other tools
+            await LazyAssemblyLoader.LoadAssembliesAsync(["Meziantou.Framework.Imaging.wasm", "Meziantou.Framework.Pdf.wasm"]);
+            var font = await editor.GetFontAsync();
+            var data = PdfWatermarker.AddWatermark(input, font, settings, underContent, firstPage, lastPage);
+            const string contentType = "application/pdf";
+            const string extension = ".pdf";
+            resultFileName = Path.GetFileNameWithoutExtension(inputFileName) + "-watermark" + extension;
+            previewUrl = await CreateObjectUrlAsync(data, contentType);
+            result = data;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+        }
+        finally
+        {
+            isProcessing = false;
+        }
+    }
+
+    private string? ValidatePages()
+    {
+        if (firstPage is < 1 || lastPage is < 1)
+            return "The page numbers start at 1.";
+
+        if (firstPage > lastPage)
+            return "The first page must be before the last page.";
+
+        return null;
+    }
+
+    private async Task DownloadAsync()
+    {
+        if (result != null)
+        {
+            using var stream = new MemoryStream(result);
+            using var streamReference = new DotNetStreamReference(stream);
+            await JSRuntime.InvokeVoidAsync("downloadFileFromStream", resultFileName, streamReference);
+        }
+    }
+
+    private async Task<string> CreateObjectUrlAsync(byte[] data, string contentType)
+    {
+        module ??= await JSRuntime.InvokeAsync<IJSObjectReference>("import", "./js/object-url.js");
+        using var stream = new MemoryStream(data);
+        using var streamReference = new DotNetStreamReference(stream);
+        return await module.InvokeAsync<string>("create", streamReference, contentType);
+    }
+
+    private async Task ClearResultAsync()
+    {
+        result = null;
+        if (module != null && previewUrl != null)
+        {
+            var url = previewUrl;
+            previewUrl = null;
+            await module.InvokeVoidAsync("revoke", url);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (module != null)
+        {
+            try
+            {
+                await ClearResultAsync();
+                await module.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+        }
+    }
+}
