@@ -211,7 +211,7 @@
         if (!isManagedDecoderLoaded)
         {
             // The assemblies are not used by the other tools
-            await LazyAssemblyLoader.LoadAssembliesAsync(["Meziantou.Framework.Imaging.wasm", "Meziantou.Framework.Imaging.VectorGraphics.wasm", "Meziantou.Framework.Imaging.Barcodes.wasm"]);
+            await LazyAssemblyLoader.LoadAssembliesAsync(["Meziantou.Framework.Imaging.wasm", "Meziantou.Framework.Imaging.Barcodes.wasm"]);
             isManagedDecoderLoaded = true;
         }
 

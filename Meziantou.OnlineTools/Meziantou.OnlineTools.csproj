@@ -31,7 +31,6 @@
     <BlazorWebAssemblyLazyLoad Include="Meziantou.Framework.Imaging.wasm" />
     <BlazorWebAssemblyLazyLoad Include="Meziantou.Framework.Pdf.wasm" />
     <BlazorWebAssemblyLazyLoad Include="Meziantou.Framework.Imaging.Barcodes.wasm" />
-    <BlazorWebAssemblyLazyLoad Include="Meziantou.Framework.Imaging.VectorGraphics.wasm" />
   </ItemGroup>
 
   <ItemGroup>
