@@ -45,6 +45,10 @@
         </select>
     </div>
     <div>
+        <label for="maxCodeSize">Maximum QR code size (px)</label>
+        <input id="maxCodeSize" type="number" class="form-control" min="100" max="4000" step="50" @bind="maxCodeSize" />
+    </div>
+    <div>
         <label>
             <input type="checkbox" @bind="useFountainCode" disabled="@isRunning" />
             Use fountain code
@@ -99,7 +103,7 @@
     </div>
     @if (!sender.IsSendingFountainSymbols)
     {
-        <progress class="qr-transfer-progress" max="@sender.Header.TotalChunks" value="@(lastSequence + 1)"></progress>
+        <progress class="qr-transfer-progress" style="@GetProgressStyle()" max="@sender.Header.TotalChunks" value="@(lastSequence + 1)"></progress>
     }
     <div class="qr-transfer-code" style="@GetGridStyle()">
         @foreach (var svg in currentSvgs)
@@ -122,6 +126,7 @@
     private Barcodes.ErrorCorrectionLevel errorCorrectionLevel = Barcodes.ErrorCorrectionLevel.M;
     private QRTransferSender? sender;
     private int codesPerFrame = 1;
+    private int maxCodeSize = 600;
     private bool useFountainCode = true;
     private (int ChunkSize, int HashInterval, bool UseFountainCode) senderSettings;
     private List<QRTransferSenderFrame> currentFrames = [];
@@ -270,13 +275,19 @@
         currentSvgs = svgs;
     }
 
-    // Use as much of the screen as possible while keeping the QR codes square
-    private string GetGridStyle() => currentSvgs.Count switch
+    // Use as much of the screen as possible while keeping the QR codes square, up to the maximum size per QR code
+    private string GetGridStyle()
     {
-        2 => "grid-template-columns: 1fr 1fr; width: min(90vw, 160vh)",
-        4 => "grid-template-columns: 1fr 1fr; width: min(90vw, 80vh)",
-        _ => "grid-template-columns: 1fr; width: min(90vw, 80vh)",
-    };
+        var size = Math.Clamp(maxCodeSize, 100, 4000);
+        return currentSvgs.Count switch
+        {
+            2 => $"grid-template-columns: 1fr 1fr; width: min(90vw, 160vh, {size * 2}px)",
+            4 => $"grid-template-columns: 1fr 1fr; width: min(90vw, 80vh, {size * 2}px)",
+            _ => $"grid-template-columns: 1fr; width: min(90vw, 80vh, {size}px)",
+        };
+    }
+
+    private string GetProgressStyle() => $"max-width: min(90vw, 80vh, {Math.Clamp(maxCodeSize, 100, 4000) * (codesPerFrame is 2 or 4 ? 2 : 1)}px)";
 
     public void Dispose() => Stop();
 }
