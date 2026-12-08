@@ -23,7 +23,21 @@ public sealed class QRTransferSender
     private int _symbolsSinceHash;
     private int _nextHashBlock;
 
-    public QRTransferSender(byte[] data, string fileName, string contentType, int chunkSize, int hashInterval, bool useFountainCode)
+    // Average number of fountain symbols needed per chunk to decode the file (measured with LubyTransform and FountainDecoder)
+    private static readonly (int Chunks, double Overhead)[] FountainOverheads =
+    [
+        (100, 1.33),
+        (200, 1.24),
+        (500, 1.15),
+        (1_000, 1.13),
+        (2_000, 1.10),
+        (5_000, 1.07),
+        (10_000, 1.06),
+    ];
+
+    /// <param name="encoding">Encoding of <paramref name="data"/> (<see cref="QRTransferProtocol.DeflateEncoding"/>), or <see langword="null"/> when not compressed</param>
+    /// <param name="originalSize">Size of the file before compression, when <paramref name="encoding"/> is set</param>
+    public QRTransferSender(byte[] data, string fileName, string contentType, int chunkSize, int hashInterval, bool useFountainCode, string? encoding = null, long? originalSize = null)
     {
         if (data.Length == 0)
             throw new ArgumentException("The file is empty.", nameof(data));
@@ -43,7 +57,9 @@ public sealed class QRTransferSender
             hashInterval,
             Convert.ToHexStringLower(fileHash),
             fileName,
-            string.IsNullOrEmpty(contentType) ? "application/octet-stream" : contentType);
+            string.IsNullOrEmpty(contentType) ? "application/octet-stream" : contentType,
+            encoding,
+            encoding is null ? null : originalSize);
 
         _lubyTransform = new LubyTransform(totalChunks);
         _blockHashes = new string[(totalChunks + hashInterval - 1) / hashInterval];
@@ -58,6 +74,52 @@ public sealed class QRTransferSender
     }
 
     public QRTransferHeader Header { get; }
+
+    /// <summary>
+    /// Estimates the number of QR codes to display before the receiver has the whole file, assuming it reads every QR code:
+    /// one loop over the chunks, or the fountain symbols needed to decode them, plus the headers and hashes.
+    /// </summary>
+    public static long EstimateFrameCount(long dataSize, int chunkSize, int hashInterval, bool useFountainCode)
+    {
+        if (dataSize <= 0 || chunkSize <= 0 || hashInterval <= 0)
+            return 0;
+
+        var totalChunks = (dataSize + chunkSize - 1) / chunkSize;
+        long frames;
+        if (useFountainCode && totalChunks >= MinChunksForFountainFirst)
+        {
+            // A hash frame is sent after every hashInterval symbols
+            var symbols = (long)Math.Ceiling(totalChunks * GetFountainOverhead(totalChunks));
+            frames = symbols + (symbols / hashInterval);
+        }
+        else
+        {
+            frames = totalChunks + ((totalChunks + hashInterval - 1) / hashInterval);
+        }
+
+        // The header is shown first, then after every HeaderInterval frames
+        return frames + 1 + (frames / HeaderInterval);
+    }
+
+    private static double GetFountainOverhead(long chunks)
+    {
+        if (chunks <= FountainOverheads[0].Chunks)
+            return FountainOverheads[0].Overhead;
+
+        for (var i = 1; i < FountainOverheads.Length; i++)
+        {
+            var (upperChunks, upperOverhead) = FountainOverheads[i];
+            if (chunks <= upperChunks)
+            {
+                // Interpolate on a logarithmic scale
+                var (lowerChunks, lowerOverhead) = FountainOverheads[i - 1];
+                var ratio = Math.Log((double)chunks / lowerChunks) / Math.Log((double)upperChunks / lowerChunks);
+                return lowerOverhead + ((upperOverhead - lowerOverhead) * ratio);
+            }
+        }
+
+        return FountainOverheads[^1].Overhead;
+    }
 
     public bool UseFountainCode { get; }
 

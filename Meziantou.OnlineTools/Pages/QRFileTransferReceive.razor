@@ -78,7 +78,13 @@
     <div class="qr-transfer-result">
         @if (receiver.Header is { } header)
         {
-            <p><strong>@header.FileName</strong> (@ByteSize.FromBytes(header.FileSize).ToString("fi2"))</p>
+            <p>
+                <strong>@header.FileName</strong> (@ByteSize.FromBytes(header.DecodedSize).ToString("fi2"))
+                @if (header.IsCompressed)
+                {
+                    <text> · Compressed to @ByteSize.FromBytes(header.FileSize).ToString("fi2")</text>
+                }
+            </p>
             <progress class="qr-transfer-progress" max="@header.TotalChunks" value="@receiver.ReceivedChunks"></progress>
             <ul>
                 <li>Chunks: @receiver.ReceivedChunks / @header.TotalChunks</li>
@@ -92,6 +98,20 @@
                     <li>Fountain symbols waiting for more chunks: @receiver.PendingFountainSymbols</li>
                 }
                 <li>QR codes read: @receiver.DecodedFrames</li>
+                @if (receiver.IsCompleted)
+                {
+                    <li>Received in @DurationFormatter.Format(receiver.Elapsed)</li>
+                }
+                else
+                {
+                    <li>
+                        Elapsed: @DurationFormatter.Format(receiver.Elapsed)
+                        @if (receiver.EstimateRemainingTime() is { } remaining)
+                        {
+                            <text> · Estimated time remaining: <strong>@DurationFormatter.Format(remaining)</strong></text>
+                        }
+                    </li>
+                }
             </ul>
 
             if (receiver.IsCompleted)
@@ -136,6 +156,7 @@
     private bool isScanning;
     private bool isManagedDecoderLoaded;
     private string? errorMessage;
+    private CancellationTokenSource? refreshCts;
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
@@ -161,6 +182,7 @@
             var module = await GetModuleAsync();
             activeDecoder = await module.InvokeAsync<string>("start", video, source, cameraId, decoder == "managed", dotNetReference);
             isScanning = true;
+            StartRefreshTimer();
 
             // Labels are only available once the user granted access to the camera
             if (source == "camera")
@@ -174,9 +196,43 @@
         }
     }
 
+    // Update the elapsed and remaining times, even when no QR code is read
+    private void StartRefreshTimer()
+    {
+        StopRefreshTimer();
+        refreshCts = new CancellationTokenSource();
+        _ = RefreshAsync(refreshCts.Token);
+
+        async Task RefreshAsync(CancellationToken cancellationToken)
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            try
+            {
+                while (await timer.WaitForNextTickAsync(cancellationToken))
+                {
+                    if (receiver.StartTime != null && !receiver.IsCompleted)
+                    {
+                        StateHasChanged();
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }
+    }
+
+    private void StopRefreshTimer()
+    {
+        refreshCts?.Cancel();
+        refreshCts?.Dispose();
+        refreshCts = null;
+    }
+
     private async Task StopAsync()
     {
         isScanning = false;
+        StopRefreshTimer();
         if (module != null)
         {
             await module.InvokeVoidAsync("stop");
@@ -226,6 +282,7 @@
     public void OnScanStopped()
     {
         isScanning = false;
+        StopRefreshTimer();
         StateHasChanged();
     }
 
@@ -253,6 +310,7 @@
 
     public async ValueTask DisposeAsync()
     {
+        StopRefreshTimer();
         if (module != null)
         {
             try

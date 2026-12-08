@@ -55,6 +55,13 @@
         </label>
         <small class="d-block">Every QR code read helps, whatever was already received.</small>
     </div>
+    <div>
+        <label>
+            <input type="checkbox" @bind="useCompression" disabled="@isRunning" />
+            Compress the file
+        </label>
+        <small class="d-block">Fewer QR codes to send. Not used when the file is not compressible.</small>
+    </div>
 </div>
 
 <div class="qr-transfer-controls">
@@ -75,15 +82,41 @@
     }
 </div>
 
-@if (fileData != null)
+@if (isCompressing)
+{
+    <p>Compressing the file...</p>
+}
+else if (fileData != null)
 {
     <p>
         <strong>@fileName</strong> (@ByteSize.FromBytes(fileData.LongLength).ToString("fi2"))
+        @if (useCompression)
+        {
+            if (compressedData != null)
+            {
+                <text> · Compressed: @ByteSize.FromBytes(compressedData.LongLength).ToString("fi2") (@FormatPercent(compressedData.LongLength, fileData.LongLength) of the original)</text>
+            }
+            else
+            {
+                <text> · Not compressible, sent as-is</text>
+            }
+        }
         @if (sender != null)
         {
             <text> · @sender.Header.TotalChunks chunks · SHA-256 <code>@sender.Header.FileHash</code></text>
         }
     </p>
+    @if (GetEstimatedSendTime() is { } estimate)
+    {
+        <p>
+            Estimated send time: <strong>@DurationFormatter.Format(estimate)</strong>
+            <small>(@EstimateFrameCount() QR codes, if the receiver reads all of them)</small>
+            @if (sender != null)
+            {
+                <text> · Elapsed: @DurationFormatter.Format(sendStopwatch.Elapsed)</text>
+            }
+        </p>
+    }
 }
 
 @if (errorMessage != null)
@@ -114,9 +147,13 @@
 }
 
 @code {
-    private const long MaxFileSize = 10 * 1024 * 1024;
+    private const long MaxFileSize = QRTransferProtocol.MaxFileSize;
 
     private byte[]? fileData;
+    private byte[]? compressedData; // null when the file is not compressible
+    private bool useCompression = true;
+    private bool isCompressing;
+    private readonly System.Diagnostics.Stopwatch sendStopwatch = new();
     private string fileName = "";
     private string contentType = "";
     private int chunkSize = 500;
@@ -128,7 +165,7 @@
     private int codesPerFrame = 1;
     private int maxCodeSize = 600;
     private bool useFountainCode = true;
-    private (int ChunkSize, int HashInterval, bool UseFountainCode) senderSettings;
+    private (int ChunkSize, int HashInterval, bool UseFountainCode, bool UseCompression) senderSettings;
     private List<QRTransferSenderFrame> currentFrames = [];
     private List<string> currentSvgs = [];
     private int qrCodeVersion;
@@ -144,6 +181,8 @@
         currentFrames = [];
         currentSvgs = [];
         fileData = null;
+        compressedData = null;
+        sendStopwatch.Reset();
         errorMessage = null;
 
         if (e.File.Size == 0)
@@ -161,10 +200,51 @@
         using var stream = e.File.OpenReadStream(MaxFileSize);
         using var ms = new MemoryStream();
         await stream.CopyToAsync(ms);
-        fileData = ms.ToArray();
+        var data = ms.ToArray();
+
+        // Let the UI show the progress before compressing, which may take a few seconds for large files
+        isCompressing = true;
+        StateHasChanged();
+        await Task.Yield();
+        try
+        {
+            var compressed = QRTransferProtocol.Compress(data);
+            compressedData = compressed.LongLength < data.LongLength ? compressed : null;
+        }
+        finally
+        {
+            isCompressing = false;
+        }
+
+        fileData = data;
         fileName = e.File.Name;
         contentType = e.File.ContentType;
     }
+
+    private bool IsCompressionUsed => useCompression && compressedData != null;
+
+    private long TransferredSize => IsCompressionUsed ? compressedData!.LongLength : fileData?.LongLength ?? 0;
+
+    private long EstimateFrameCount()
+    {
+        // Use the settings of the running sender, as the inputs may not be applied yet
+        var (size, chunks, interval, fountain) = sender != null
+            ? (sender.Header.FileSize, sender.Header.ChunkSize, sender.Header.HashInterval, sender.UseFountainCode)
+            : (TransferredSize, Math.Clamp(chunkSize, 16, 2000), Math.Clamp(hashInterval, 1, 1000), useFountainCode);
+        return QRTransferSender.EstimateFrameCount(size, chunks, interval, fountain);
+    }
+
+    private TimeSpan? GetEstimatedSendTime()
+    {
+        var frames = EstimateFrameCount();
+        if (frames == 0)
+            return null;
+
+        var codesPerSecond = Math.Clamp(framesPerSecond, 1, 30) * (codesPerFrame is 2 or 4 ? codesPerFrame : 1);
+        return TimeSpan.FromSeconds((double)frames / codesPerSecond);
+    }
+
+    private static string FormatPercent(long value, long total) => ((double)value / total).ToString("P1", System.Globalization.CultureInfo.InvariantCulture);
 
     private void Start()
     {
@@ -173,7 +253,7 @@
 
         errorMessage = null;
         // The settings are used when creating the frames
-        if (sender != null && senderSettings != (chunkSize, hashInterval, useFountainCode))
+        if (sender != null && senderSettings != (chunkSize, hashInterval, useFountainCode, useCompression))
         {
             sender = null;
         }
@@ -192,13 +272,17 @@
                 return;
             }
 
-            sender = new QRTransferSender(fileData, fileName, contentType, chunkSize, hashInterval, useFountainCode);
-            senderSettings = (chunkSize, hashInterval, useFountainCode);
+            sender = IsCompressionUsed
+                ? new QRTransferSender(compressedData!, fileName, contentType, chunkSize, hashInterval, useFountainCode, QRTransferProtocol.DeflateEncoding, fileData.LongLength)
+                : new QRTransferSender(fileData, fileName, contentType, chunkSize, hashInterval, useFountainCode);
+            senderSettings = (chunkSize, hashInterval, useFountainCode, useCompression);
             lastSequence = -1;
+            sendStopwatch.Reset();
         }
 
         cts = new CancellationTokenSource();
         isRunning = true;
+        sendStopwatch.Start();
         _ = RunAsync(cts.Token);
     }
 
@@ -208,6 +292,7 @@
         cts?.Dispose();
         cts = null;
         isRunning = false;
+        sendStopwatch.Stop();
     }
 
     private void RestartAt()
@@ -245,6 +330,7 @@
         {
             errorMessage = ex.Message;
             isRunning = false;
+            sendStopwatch.Stop();
             StateHasChanged();
         }
     }

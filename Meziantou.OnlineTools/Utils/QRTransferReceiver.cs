@@ -3,10 +3,13 @@ using System.Security.Cryptography;
 namespace Meziantou.OnlineTools.Utils;
 
 /// <summary>Assembles the file from the QR codes read by the camera, in any order.</summary>
-public sealed class QRTransferReceiver
+public sealed class QRTransferReceiver(TimeProvider timeProvider)
 {
     // Bound the memory used before the header is known
     private const int MaxFramesBeforeHeader = 10_000;
+
+    // Do not estimate the remaining time before having enough measurements
+    private static readonly TimeSpan MinElapsedTimeForEstimate = TimeSpan.FromSeconds(2);
 
     private readonly List<QRTransferFrame> _framesBeforeHeader = [];
     private readonly Dictionary<int, string> _blockHashes = [];
@@ -15,6 +18,12 @@ public sealed class QRTransferReceiver
     private FountainDecoder? _decoder;
     private LubyTransform? _lubyTransform;
     private byte[]? _result;
+    private bool _isDecompressionFailed;
+
+    public QRTransferReceiver()
+        : this(TimeProvider.System)
+    {
+    }
 
     public string? TransferId { get; private set; }
     public QRTransferHeader? Header { get; private set; }
@@ -27,6 +36,35 @@ public sealed class QRTransferReceiver
     /// <summary>Set when QR codes of another file are read. Call <see cref="Reset"/> to receive it.</summary>
     public string? OtherTransferId { get; private set; }
     public string? ErrorMessage { get; private set; }
+
+    /// <summary>Time of the first QR code read for the current file.</summary>
+    public DateTimeOffset? StartTime { get; private set; }
+
+    /// <summary>Time the file was completely received.</summary>
+    public DateTimeOffset? CompletionTime { get; private set; }
+
+    public TimeSpan Elapsed => StartTime is { } start ? (CompletionTime ?? timeProvider.GetUtcNow()) - start : TimeSpan.Zero;
+
+    /// <summary>
+    /// Number of chunks worth of information received: the known chunks, plus the fountain symbols that cannot be decoded yet
+    /// as each of them will reveal a chunk once enough symbols are received.
+    /// </summary>
+    public int ReceivedInformation => Header is null ? 0 : Math.Min(Header.TotalChunks, ReceivedChunks + PendingFountainSymbols);
+
+    /// <summary>Estimates the remaining time from the rate at which information was received so far.</summary>
+    public TimeSpan? EstimateRemainingTime()
+    {
+        if (Header is null || IsCompleted || _isDecompressionFailed)
+            return null;
+
+        var elapsed = Elapsed;
+        var received = ReceivedInformation;
+        if (elapsed < MinElapsedTimeForEstimate || received == 0)
+            return null;
+
+        var chunksPerSecond = received / elapsed.TotalSeconds;
+        return TimeSpan.FromSeconds((Header.TotalChunks - received) / chunksPerSecond);
+    }
 
     public bool IsCompleted => _result != null;
 
@@ -46,6 +84,9 @@ public sealed class QRTransferReceiver
         _decoder = null;
         _lubyTransform = null;
         _result = null;
+        _isDecompressionFailed = false;
+        StartTime = null;
+        CompletionTime = null;
         TransferId = null;
         Header = null;
         CorruptedBlocks = 0;
@@ -76,6 +117,8 @@ public sealed class QRTransferReceiver
 
         if (IsCompleted)
             return false;
+
+        StartTime ??= timeProvider.GetUtcNow();
 
         if (frame is QRTransferHeader header)
         {
@@ -239,7 +282,7 @@ public sealed class QRTransferReceiver
 
     private void TryComplete()
     {
-        if (Header is null || _decoder is null || _decoder.KnownChunks != Header.TotalChunks)
+        if (Header is null || _decoder is null || _decoder.KnownChunks != Header.TotalChunks || _isDecompressionFailed)
             return;
 
         var data = new byte[Header.FileSize];
@@ -250,7 +293,22 @@ public sealed class QRTransferReceiver
 
         if (string.Equals(Convert.ToHexStringLower(SHA256.HashData(data)), Header.FileHash, StringComparison.OrdinalIgnoreCase))
         {
+            if (Header.IsCompressed)
+            {
+                // The compressed data is valid, so reading it again would not help
+                var decompressed = QRTransferProtocol.Decompress(data, Header.DecodedSize);
+                if (decompressed is null)
+                {
+                    _isDecompressionFailed = true;
+                    ErrorMessage = "The file is received but cannot be decompressed.";
+                    return;
+                }
+
+                data = decompressed;
+            }
+
             _result = data;
+            CompletionTime = timeProvider.GetUtcNow();
             ErrorMessage = null;
         }
         else
