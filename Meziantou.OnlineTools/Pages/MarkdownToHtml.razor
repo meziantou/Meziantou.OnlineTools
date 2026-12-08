@@ -17,11 +17,10 @@
 }
 
 @code {
-    private static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
-        .UseAdvancedExtensions()
-        .UseBootstrap()
-        .UseEmojiAndSmiley(true)
-        .Build();
+    private static readonly MarkdownParseOptions ParseOptions = new()
+    {
+        Extensions = MarkdownExtensions.Advanced | MarkdownExtensions.Bootstrap | MarkdownExtensions.Emoji,
+    };
 
     private string? text = """
 # Hello, Markdown
@@ -42,7 +41,7 @@
     {
         try
         {
-            result = MarkdownConverter.ToHtml(text ?? string.Empty, Pipeline);
+            result = MarkdownConverter.ToHtml(text ?? string.Empty, ParseOptions);
         }
         catch (Exception ex)
         {

@@ -8,23 +8,23 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Meziantou.Framework.Markdown" Version="1.0.9" />
-    <PackageReference Include="Meziantou.Framework.CommandLine" Version="4.0.4" />
-    <PackageReference Include="Meziantou.Framework.HtmlToMarkdown" Version="2.0.25" />
+    <PackageReference Include="Meziantou.Framework.Markdown" Version="2.1.2" />
+    <PackageReference Include="Meziantou.Framework.CommandLine" Version="4.0.6" />
+    <PackageReference Include="Meziantou.Framework.HtmlToMarkdown" Version="2.0.35" />
     <PackageReference Include="Meziantou.Framework.Imaging" Version="1.2.24" />
     <PackageReference Include="Meziantou.Framework.Imaging.Barcodes" Version="1.0.22" />
-    <PackageReference Include="Meziantou.Framework.JsonPath" Version="3.0.12" />
-    <PackageReference Include="Meziantou.Framework.Pdf" Version="1.0.16" />
+    <PackageReference Include="Meziantou.Framework.JsonPath" Version="3.0.14" />
+    <PackageReference Include="Meziantou.Framework.Pdf" Version="1.0.20" />
     <PackageReference Include="Meziantou.Framework.Unicode" Version="2.0.19" />
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly" Version="11.0.0" />
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="11.0.0" PrivateAssets="all" />
-    <PackageReference Include="Meziantou.AspNetCore.Components" Version="3.0.14" />
-    <PackageReference Include="Meziantou.Framework.ByteSize" Version="5.0.2" />
-    <PackageReference Include="Meziantou.Framework.Scheduling" Version="4.1.6" />
-    <PackageReference Include="Meziantou.Framework.TextDiff" Version="3.0.7" />
+    <PackageReference Include="Meziantou.AspNetCore.Components" Version="3.0.16" />
+    <PackageReference Include="Meziantou.Framework.ByteSize" Version="5.0.3" />
+    <PackageReference Include="Meziantou.Framework.Scheduling" Version="4.1.9" />
+    <PackageReference Include="Meziantou.Framework.TextDiff" Version="3.0.8" />
     <PackageReference Include="Meziantou.GitLabClient" Version="1.1.26" />
     <PackageReference Include="Meziantou.Framework.Barcodes" Version="1.0.11" />
-    <PackageReference Include="Meziantou.Framework.Yaml" Version="2.0.12" />
+    <PackageReference Include="Meziantou.Framework.Yaml" Version="2.0.20" />
   </ItemGroup>
 
   <ItemGroup>
