@@ -1,0 +1,276 @@
+@page "/qr-file-transfer-receive"
+@using Meziantou.Framework
+@using Microsoft.AspNetCore.Components.WebAssembly.Services
+@inject IJSRuntime JSRuntime
+@inject LazyAssemblyLoader LazyAssemblyLoader
+@implements IAsyncDisposable
+
+<h1>Receive a file from QR codes</h1>
+
+<p>
+    Open <a href="qr-file-transfer-send">Send a file using QR codes</a> on the other device, then point the camera at its screen.
+    The QR codes can be read in any order: missing chunks are read in the next loop of the sender. The file never leaves your browser.
+</p>
+
+<div class="qr-transfer-settings">
+    <div>
+        <label for="source">Source</label>
+        <select id="source" class="form-control" @bind="source" disabled="@isScanning">
+            <option value="camera">Camera</option>
+            <option value="screen">Screen or window capture</option>
+        </select>
+    </div>
+    @if (source == "camera" && cameras.Length > 1)
+    {
+        <div>
+            <label for="camera">Camera</label>
+            <select id="camera" class="form-control" @bind="cameraId" disabled="@isScanning">
+                <option value="">Default (rear camera)</option>
+                @foreach (var camera in cameras)
+                {
+                    <option value="@camera.Id">@camera.Label</option>
+                }
+            </select>
+        </div>
+    }
+    <div>
+        <label for="decoder">Decoder</label>
+        <select id="decoder" class="form-control" @bind="decoder" disabled="@isScanning">
+            <option value="auto">Automatic (browser when available)</option>
+            <option value="managed">.NET (slower, works in all browsers)</option>
+        </select>
+    </div>
+</div>
+
+<div class="qr-transfer-controls">
+    @if (isScanning)
+    {
+        <button type="button" class="btn btn-secondary" @onclick="StopAsync">Stop</button>
+        <span>Scanning using the @(activeDecoder == "native" ? "browser" : ".NET") decoder...</span>
+    }
+    else
+    {
+        <button type="button" class="btn btn-primary" @onclick="StartAsync">Start</button>
+    }
+    <button type="button" class="btn btn-secondary" @onclick="Reset">Reset</button>
+</div>
+
+@if (errorMessage != null)
+{
+    <div class="alert alert-danger" role="alert">@errorMessage</div>
+}
+
+@if (receiver.OtherTransferId != null)
+{
+    <div class="alert alert-warning" role="alert">
+        QR codes of another file are visible. Click <em>Reset</em> to receive it instead of the current file.
+    </div>
+}
+
+@if (receiver.ErrorMessage != null)
+{
+    <div class="alert alert-warning" role="alert">@receiver.ErrorMessage</div>
+}
+
+<div class="qr-transfer-receiver">
+    <video @ref="video" class="qr-transfer-video" hidden="@(!isScanning)"></video>
+
+    <div class="qr-transfer-result">
+        @if (receiver.Header is { } header)
+        {
+            <p><strong>@header.FileName</strong> (@ByteSize.FromBytes(header.FileSize).ToString("fi2"))</p>
+            <progress class="qr-transfer-progress" max="@header.TotalChunks" value="@receiver.ReceivedChunks"></progress>
+            <ul>
+                <li>Chunks: @receiver.ReceivedChunks / @header.TotalChunks</li>
+                <li>Verified blocks: @receiver.VerifiedBlocks / @receiver.TotalBlocks</li>
+                @if (receiver.CorruptedBlocks > 0)
+                {
+                    <li>Corrupted blocks (read again): @receiver.CorruptedBlocks</li>
+                }
+                @if (receiver.PendingFountainSymbols > 0)
+                {
+                    <li>Fountain symbols waiting for more chunks: @receiver.PendingFountainSymbols</li>
+                }
+                <li>QR codes read: @receiver.DecodedFrames</li>
+            </ul>
+
+            if (receiver.IsCompleted)
+            {
+                <div class="alert alert-success" role="alert">
+                    The file is received and its SHA-256 hash is valid.
+                </div>
+                <button type="button" class="btn btn-primary" @onclick="DownloadAsync">Download @header.FileName</button>
+            }
+            else
+            {
+                var missing = receiver.GetMissingRanges();
+                if (missing.Count > 0)
+                {
+                    <p>
+                        Missing chunks: @FormatRanges(missing)<br />
+                        <small>Without the fountain code, use <em>Restart at chunk @missing[0].First</em> on the sender to send them sooner.</small>
+                    </p>
+                }
+            }
+        }
+        else if (receiver.DecodedFrames > 0)
+        {
+            <p>Waiting for the file information (@receiver.ReceivedChunks chunks received, @receiver.DecodedFrames QR codes read)...</p>
+        }
+    </div>
+</div>
+
+@code {
+    private const int MaxDisplayedRanges = 20;
+    private const int MaxQRCodesPerFrame = 4;
+
+    private readonly QRTransferReceiver receiver = new();
+    private ElementReference video;
+    private IJSObjectReference? module;
+    private DotNetObjectReference<QRFileTransferReceive>? dotNetReference;
+    private CameraInfo[] cameras = [];
+    private string source = "camera";
+    private string cameraId = "";
+    private string decoder = "auto";
+    private string? activeDecoder;
+    private bool isScanning;
+    private bool isManagedDecoderLoaded;
+    private string? errorMessage;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            try
+            {
+                cameras = await (await GetModuleAsync()).InvokeAsync<CameraInfo[]>("listCameras");
+                StateHasChanged();
+            }
+            catch (JSException)
+            {
+            }
+        }
+    }
+
+    private async Task StartAsync()
+    {
+        errorMessage = null;
+        dotNetReference ??= DotNetObjectReference.Create(this);
+        try
+        {
+            var module = await GetModuleAsync();
+            activeDecoder = await module.InvokeAsync<string>("start", video, source, cameraId, decoder == "managed", dotNetReference);
+            isScanning = true;
+
+            // Labels are only available once the user granted access to the camera
+            if (source == "camera")
+            {
+                cameras = await module.InvokeAsync<CameraInfo[]>("listCameras");
+            }
+        }
+        catch (JSException ex)
+        {
+            errorMessage = ex.Message;
+        }
+    }
+
+    private async Task StopAsync()
+    {
+        isScanning = false;
+        if (module != null)
+        {
+            await module.InvokeVoidAsync("stop");
+        }
+    }
+
+    private void Reset()
+    {
+        receiver.Reset();
+        errorMessage = null;
+    }
+
+    [JSInvokable]
+    public async Task OnQRCodeText(string text)
+    {
+        var changed = receiver.Process(text);
+        if (receiver.IsCompleted && isScanning)
+        {
+            await StopAsync();
+            changed = true;
+        }
+
+        if (changed)
+        {
+            StateHasChanged();
+        }
+    }
+
+    [JSInvokable]
+    public async Task<string[]> DecodeFrame(byte[] grayscale, int width, int height)
+    {
+        if (!isManagedDecoderLoaded)
+        {
+            // The assemblies are not used by the other tools
+            await LazyAssemblyLoader.LoadAssembliesAsync(["Meziantou.Framework.Imaging.wasm", "Meziantou.Framework.Imaging.VectorGraphics.wasm", "Meziantou.Framework.Imaging.Barcodes.wasm"]);
+            isManagedDecoderLoaded = true;
+        }
+
+        return DecodeWithManagedDecoder(grayscale, width, height);
+    }
+
+    // Must not be inlined in DecodeFrame: the types are resolved when compiling the method, before the assemblies are loaded
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static string[] DecodeWithManagedDecoder(byte[] grayscale, int width, int height) => QRCodeFrameDecoder.Decode(grayscale, width, height, MaxQRCodesPerFrame);
+
+    [JSInvokable]
+    public void OnScanStopped()
+    {
+        isScanning = false;
+        StateHasChanged();
+    }
+
+    private async Task DownloadAsync()
+    {
+        if (receiver.GetResult() is { } data && receiver.Header is { } header)
+        {
+            using var stream = new MemoryStream(data);
+            using var streamReference = new DotNetStreamReference(stream);
+            await JSRuntime.InvokeVoidAsync("downloadFileFromStream", header.FileName, streamReference);
+        }
+    }
+
+    private static string FormatRanges(IReadOnlyList<(int First, int Last)> ranges)
+    {
+        var text = string.Join(", ", ranges.Take(MaxDisplayedRanges).Select(range => range.First == range.Last ? range.First.ToString(System.Globalization.CultureInfo.InvariantCulture) : FormattableString.Invariant($"{range.First}–{range.Last}")));
+        return ranges.Count > MaxDisplayedRanges ? text + ", ..." : text;
+    }
+
+    private async Task<IJSObjectReference> GetModuleAsync()
+    {
+        module ??= await JSRuntime.InvokeAsync<IJSObjectReference>("import", "./js/qr-scanner.js");
+        return module;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (module != null)
+        {
+            try
+            {
+                await module.InvokeVoidAsync("dispose");
+                await module.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+        }
+
+        dotNetReference?.Dispose();
+    }
+
+    private sealed class CameraInfo
+    {
+        public string Id { get; set; } = "";
+        public string Label { get; set; } = "";
+    }
+}

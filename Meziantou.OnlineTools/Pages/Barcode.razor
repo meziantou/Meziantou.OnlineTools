@@ -98,7 +98,7 @@
                 _ => global::Meziantou.Framework.Barcodes.Barcode.CreateCode128(text),
             };
 
-            var svg = global::Meziantou.Framework.Barcodes.BarcodeSvgRenderer.ToSvg(generatedBarcode, new global::Meziantou.Framework.Barcodes.BarcodeSvgOptions
+            var svg = global::Meziantou.Framework.Barcodes.BarcodeRenderer.ToSvg(generatedBarcode, new global::Meziantou.Framework.Barcodes.BarcodeRenderOptions
             {
                 ModuleWidth = 2,
                 ModuleHeight = 80,

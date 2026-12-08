@@ -110,7 +110,7 @@
                 _ => global::Meziantou.Framework.Barcodes.QRCode.Create(text, frameworkErrorCorrectionLevel),
             };
 
-            var svg = global::Meziantou.Framework.Barcodes.QRCodeSvgRenderer.ToSvg(generatedQRCode, new global::Meziantou.Framework.Barcodes.QRCodeSvgOptions
+            var svg = global::Meziantou.Framework.Barcodes.QRCodeRenderer.ToSvg(generatedQRCode, new global::Meziantou.Framework.Barcodes.QRCodeRenderOptions
             {
                 ModuleSize = 10,
             });

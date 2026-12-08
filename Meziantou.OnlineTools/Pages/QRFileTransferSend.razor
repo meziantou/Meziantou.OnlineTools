@@ -1,0 +1,282 @@
+@page "/qr-file-transfer-send"
+@using Meziantou.Framework
+@using Barcodes = Meziantou.Framework.Barcodes
+@implements IDisposable
+
+<h1>Send a file using QR codes</h1>
+
+<p>
+    The file is split into chunks displayed as a sequence of QR codes. Open <a href="qr-file-transfer-receive">Receive a file from QR codes</a>
+    on the other device and point its camera at this screen. The file never leaves your browser.
+</p>
+
+<div class="qr-transfer-settings">
+    <div>
+        <label for="file">File</label>
+        <InputFile id="file" class="form-control" OnChange="OnInputFileChange" />
+    </div>
+    <div>
+        <label for="chunkSize">Bytes per QR code</label>
+        <input id="chunkSize" type="number" class="form-control" min="16" max="2000" @bind="chunkSize" disabled="@isRunning" />
+    </div>
+    <div>
+        <label for="errorCorrection">Resiliency level</label>
+        <select id="errorCorrection" class="form-control" @bind="errorCorrectionLevel" disabled="@isRunning">
+            <option value="@Barcodes.ErrorCorrectionLevel.L">L (7%)</option>
+            <option value="@Barcodes.ErrorCorrectionLevel.M">M (15%)</option>
+            <option value="@Barcodes.ErrorCorrectionLevel.Q">Q (25%)</option>
+            <option value="@Barcodes.ErrorCorrectionLevel.H">H (30%)</option>
+        </select>
+    </div>
+    <div>
+        <label for="hashInterval">Hash every N chunks</label>
+        <input id="hashInterval" type="number" class="form-control" min="1" max="1000" @bind="hashInterval" disabled="@isRunning" />
+    </div>
+    <div>
+        <label for="fps">Frames per second</label>
+        <input id="fps" type="number" class="form-control" min="1" max="30" @bind="framesPerSecond" />
+    </div>
+    <div>
+        <label for="codesPerFrame">QR codes per frame</label>
+        <select id="codesPerFrame" class="form-control" @bind="codesPerFrame">
+            <option value="1">1</option>
+            <option value="2">2 (side by side)</option>
+            <option value="4">4 (2 × 2 grid)</option>
+        </select>
+    </div>
+    <div>
+        <label>
+            <input type="checkbox" @bind="useFountainCode" disabled="@isRunning" />
+            Use fountain code
+        </label>
+        <small class="d-block">Every QR code read helps, whatever was already received.</small>
+    </div>
+</div>
+
+<div class="qr-transfer-controls">
+    @if (isRunning)
+    {
+        <button type="button" class="btn btn-secondary" @onclick="Stop">Stop</button>
+    }
+    else
+    {
+        <button type="button" class="btn btn-primary" @onclick="Start" disabled="@(fileData == null)">@(sender == null ? "Start" : "Resume")</button>
+    }
+
+    @if (sender != null)
+    {
+        <label for="restartAt">Restart at chunk</label>
+        <input id="restartAt" type="number" class="form-control" min="0" max="@(sender.Header.TotalChunks - 1)" @bind="restartAt" />
+        <button type="button" class="btn btn-secondary" @onclick="RestartAt">Restart</button>
+    }
+</div>
+
+@if (fileData != null)
+{
+    <p>
+        <strong>@fileName</strong> (@ByteSize.FromBytes(fileData.LongLength).ToString("fi2"))
+        @if (sender != null)
+        {
+            <text> · @sender.Header.TotalChunks chunks · SHA-256 <code>@sender.Header.FileHash</code></text>
+        }
+    </p>
+}
+
+@if (errorMessage != null)
+{
+    <div class="alert alert-danger" role="alert">@errorMessage</div>
+}
+
+@if (currentFrames.Count > 0 && sender != null)
+{
+    <div class="qr-transfer-status">
+        <span>@string.Join(" · ", currentFrames.Select(frame => frame.Description))</span>
+        @if (!sender.IsSendingFountainSymbols)
+        {
+            <span>Loop @(sender.CompletedLoops + 1)</span>
+        }
+        <span>QR version @qrCodeVersion</span>
+    </div>
+    @if (!sender.IsSendingFountainSymbols)
+    {
+        <progress class="qr-transfer-progress" max="@sender.Header.TotalChunks" value="@(lastSequence + 1)"></progress>
+    }
+    <div class="qr-transfer-code" style="@GetGridStyle()">
+        @foreach (var svg in currentSvgs)
+        {
+            <div>@((MarkupString)svg)</div>
+        }
+    </div>
+}
+
+@code {
+    private const long MaxFileSize = 10 * 1024 * 1024;
+
+    private byte[]? fileData;
+    private string fileName = "";
+    private string contentType = "";
+    private int chunkSize = 500;
+    private int hashInterval = 10;
+    private int framesPerSecond = 8;
+    private int restartAt;
+    private Barcodes.ErrorCorrectionLevel errorCorrectionLevel = Barcodes.ErrorCorrectionLevel.M;
+    private QRTransferSender? sender;
+    private int codesPerFrame = 1;
+    private bool useFountainCode = true;
+    private (int ChunkSize, int HashInterval, bool UseFountainCode) senderSettings;
+    private List<QRTransferSenderFrame> currentFrames = [];
+    private List<string> currentSvgs = [];
+    private int qrCodeVersion;
+    private int lastSequence = -1;
+    private bool isRunning;
+    private string? errorMessage;
+    private CancellationTokenSource? cts;
+
+    private async Task OnInputFileChange(InputFileChangeEventArgs e)
+    {
+        Stop();
+        sender = null;
+        currentFrames = [];
+        currentSvgs = [];
+        fileData = null;
+        errorMessage = null;
+
+        if (e.File.Size == 0)
+        {
+            errorMessage = "The file is empty.";
+            return;
+        }
+
+        if (e.File.Size > MaxFileSize)
+        {
+            errorMessage = $"The file is too large. The maximum size is {ByteSize.FromBytes(MaxFileSize):fi0}.";
+            return;
+        }
+
+        using var stream = e.File.OpenReadStream(MaxFileSize);
+        using var ms = new MemoryStream();
+        await stream.CopyToAsync(ms);
+        fileData = ms.ToArray();
+        fileName = e.File.Name;
+        contentType = e.File.ContentType;
+    }
+
+    private void Start()
+    {
+        if (fileData == null)
+            return;
+
+        errorMessage = null;
+        // The settings are used when creating the frames
+        if (sender != null && senderSettings != (chunkSize, hashInterval, useFountainCode))
+        {
+            sender = null;
+        }
+
+        if (sender == null)
+        {
+            if (chunkSize is < 16 or > 2000)
+            {
+                errorMessage = "The number of bytes per QR code must be between 16 and 2000.";
+                return;
+            }
+
+            if (hashInterval is < 1 or > 1000)
+            {
+                errorMessage = "The hash interval must be between 1 and 1000.";
+                return;
+            }
+
+            sender = new QRTransferSender(fileData, fileName, contentType, chunkSize, hashInterval, useFountainCode);
+            senderSettings = (chunkSize, hashInterval, useFountainCode);
+            lastSequence = -1;
+        }
+
+        cts = new CancellationTokenSource();
+        isRunning = true;
+        _ = RunAsync(cts.Token);
+    }
+
+    private void Stop()
+    {
+        cts?.Cancel();
+        cts?.Dispose();
+        cts = null;
+        isRunning = false;
+    }
+
+    private void RestartAt()
+    {
+        if (sender == null)
+            return;
+
+        sender.RestartAt(restartAt);
+        restartAt = sender.NextSequence;
+        if (!isRunning)
+        {
+            Start();
+        }
+    }
+
+    private async Task RunAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested && sender != null)
+            {
+                var start = DateTime.UtcNow;
+                ShowFrames(sender, codesPerFrame is 2 or 4 ? codesPerFrame : 1);
+                StateHasChanged();
+
+                var fps = Math.Clamp(framesPerSecond, 1, 30);
+                var delay = TimeSpan.FromSeconds(1d / fps) - (DateTime.UtcNow - start);
+                await Task.Delay(delay > TimeSpan.Zero ? delay : TimeSpan.Zero, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+            isRunning = false;
+            StateHasChanged();
+        }
+    }
+
+    private void ShowFrames(QRTransferSender sender, int count)
+    {
+        var frames = new List<QRTransferSenderFrame>(count);
+        var svgs = new List<string>(count);
+        for (var i = 0; i < count; i++)
+        {
+            var frame = sender.NextFrame();
+            var qrCode = Barcodes.QRCode.Create(frame.Text, errorCorrectionLevel);
+            var svg = Barcodes.QRCodeRenderer.ToSvg(qrCode, new Barcodes.QRCodeRenderOptions
+            {
+                ModuleSize = 4,
+                QuietZoneModules = 4,
+            });
+            svgs.Add(svg.Replace("<svg ", "<svg style=\"width:100%;height:auto;display:block\" ", StringComparison.Ordinal));
+            frames.Add(frame);
+            qrCodeVersion = Math.Max(i == 0 ? 0 : qrCodeVersion, qrCode.Version);
+            if (frame.Sequence is int sequence)
+            {
+                lastSequence = sequence;
+            }
+        }
+
+        currentFrames = frames;
+        currentSvgs = svgs;
+    }
+
+    // Use as much of the screen as possible while keeping the QR codes square
+    private string GetGridStyle() => currentSvgs.Count switch
+    {
+        2 => "grid-template-columns: 1fr 1fr; width: min(90vw, 160vh)",
+        4 => "grid-template-columns: 1fr 1fr; width: min(90vw, 80vh)",
+        _ => "grid-template-columns: 1fr; width: min(90vw, 80vh)",
+    };
+
+    public void Dispose() => Stop();
+}
