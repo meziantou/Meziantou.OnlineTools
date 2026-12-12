@@ -25,20 +25,20 @@ jobs:
         run: dotnet test
 
       - name: Publish
-        run: dotnet publish Meziantou.OnlineTools --configuration Release
+        run: dotnet publish Meziantou.OnlineTools --configuration Release --output artifacts/publish
 
       - name: Cache buster
         env:
           DOTNET_ROLL_FORWARD: Major
         run: |
           dotnet tool install --global Meziantou.Framework.Html.Tool
-          meziantou.html append-version --file-pattern "Meziantou.OnlineTools/bin/Release/net11.0/publish/wwwroot/**/*.html"
+          meziantou.html append-version --file-pattern "artifacts/publish/wwwroot/**/*.html"
 
       - name: Upload artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: wwwroot
-          path: Meziantou.OnlineTools/bin/Release/net11.0/publish/wwwroot
+          path: artifacts/publish/wwwroot
           retention-days: 1
 
   deploy:
@@ -61,7 +61,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: wwwroot
-          path: Meziantou.OnlineTools/bin/Release/net11.0/publish/wwwroot
+          path: artifacts/publish/wwwroot
 
       - name: Deploy to Cloudflare Workers
         uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3

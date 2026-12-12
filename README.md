@@ -15,7 +15,7 @@ The site is hosted on [Cloudflare Workers Static Assets](https://developers.clou
 To test the published site locally:
 
 ```bash
-dotnet publish Meziantou.OnlineTools --configuration Release
+dotnet publish Meziantou.OnlineTools --configuration Release --output artifacts/publish
 npx wrangler dev
 ```
 
