@@ -16,6 +16,7 @@ To test the published site locally:
 
 ```bash
 dotnet publish Meziantou.OnlineTools --configuration Release --output artifacts/publish
+npm ci
 npx wrangler dev
 ```
 
