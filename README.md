@@ -16,7 +16,8 @@ To test the published site locally:
 
 ```bash
 dotnet publish Meziantou.OnlineTools --configuration Release --output artifacts/publish
-npx wrangler dev
+npm ci
+npm run wrangler -- dev
 ```
 
 Every push to `main` is deployed by the [Publish application workflow](.github/workflows/ci.yml). It requires the `CLOUDFLARE_API_TOKEN` repository secret, a Cloudflare API token created from the "Edit Cloudflare Workers" template.
