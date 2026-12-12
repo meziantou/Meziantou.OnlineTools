@@ -1,0 +1,11 @@
+{
+  "name": "meziantou-onlinetools",
+  "compatibility_date": "2026-12-11",
+  "assets": {
+    "directory": "./Meziantou.OnlineTools/bin/Release/net11.0/publish/wwwroot",
+    "not_found_handling": "single-page-application"
+  },
+  // To serve the live domain from Cloudflare, replace "workers_dev" with "routes" (see README.md)
+  "workers_dev": true
+  // "routes": [{ "pattern": "tools.meziantou.net", "custom_domain": true }]
+}
