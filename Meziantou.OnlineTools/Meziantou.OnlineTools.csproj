@@ -20,7 +20,7 @@
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="11.0.1" PrivateAssets="all" />
     <PackageReference Include="Meziantou.AspNetCore.Components" Version="3.0.21" />
     <PackageReference Include="Meziantou.Framework.ByteSize" Version="5.0.5" />
-    <PackageReference Include="Meziantou.Framework.Scheduling" Version="4.1.13" />
+    <PackageReference Include="Meziantou.Framework.Scheduling" Version="5.0.0" />
     <PackageReference Include="Meziantou.Framework.TextDiff" Version="3.0.12" />
     <PackageReference Include="Meziantou.GitLabClient" Version="1.1.26" />
     <PackageReference Include="Meziantou.Framework.Barcodes" Version="1.0.18" />
